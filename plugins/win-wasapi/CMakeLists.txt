@@ -12,5 +12,6 @@ configure_file(cmake/windows/obs-module.rc.in win-wasapi.rc)
 target_sources(win-wasapi PRIVATE win-wasapi.rc)
 
 target_link_libraries(win-wasapi PRIVATE OBS::libobs Avrt)
+target_compile_definitions(win-wasapi PRIVATE $<$<BOOL:${ENABLE_SUCLONE}>:SUCLONE_RECORDING_ONLY>)
 
 set_target_properties_obs(win-wasapi PROPERTIES FOLDER plugins PREFIX "")

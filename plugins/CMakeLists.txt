@@ -21,6 +21,18 @@ endif()
 
 set_property(GLOBAL APPEND PROPERTY OBS_FEATURES_ENABLED "Core Modules")
 
+if(ENABLE_SUCLONE)
+  add_core_module(obs-ffmpeg)
+  add_core_module(obs-nvenc PLATFORMS WINDOWS)
+  add_core_module(obs-outputs)
+  add_core_module(obs-qsv11 PLATFORMS WINDOWS ARCHITECTURES x64 x86_64)
+  add_core_module(obs-x264)
+  add_core_module(win-capture PLATFORMS WINDOWS)
+  add_core_module(win-wasapi PLATFORMS WINDOWS)
+  set_obs_core_modules()
+  return()
+endif()
+
 macro(check_obs_browser)
   if((OS_WINDOWS AND CMAKE_VS_PLATFORM_NAME MATCHES "(ARM64|x64)") OR OS_MACOS OR OS_LINUX)
     if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/obs-browser/CMakeLists.txt")

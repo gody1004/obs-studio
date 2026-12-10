@@ -1,5 +1,31 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
+if(ENABLE_SUCLONE)
+  if(NOT TARGET OBS::opts-parser)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/shared/opts-parser" "${CMAKE_BINARY_DIR}/shared/opts-parser")
+  endif()
+  if(NOT TARGET OBS::bpm)
+    add_subdirectory("${CMAKE_SOURCE_DIR}/shared/bpm" "${CMAKE_BINARY_DIR}/shared/bpm")
+  endif()
+
+  add_library(obs-outputs MODULE)
+  add_library(OBS::outputs ALIAS obs-outputs)
+  configure_file(cmake/windows/obs-module.rc.in obs-outputs.rc)
+  target_sources(
+    obs-outputs
+    PRIVATE
+      $<$<BOOL:${ENABLE_HEVC}>:rtmp-hevc.c>
+      mp4-module.c
+      mp4-mux.c
+      mp4-output.c
+      obs-outputs.rc
+      rtmp-av1.c
+  )
+  target_link_libraries(obs-outputs PRIVATE OBS::libobs OBS::opts-parser OBS::bpm OBS::w32-pthreads)
+  set_target_properties_obs(obs-outputs PROPERTIES FOLDER plugins/obs-outputs PREFIX "")
+  return()
+endif()
+
 find_package(MbedTLS 3...<4 REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(jansson REQUIRED)

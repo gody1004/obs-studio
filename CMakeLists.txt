@@ -4,6 +4,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCO
 
 project(obs-studio VERSION ${OBS_VERSION_CANONICAL})
 
+option(ENABLE_SUCLONE "Build the Windows screen recorder" OFF)
+if(ENABLE_SUCLONE AND NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+  message(FATAL_ERROR "SuClone requires Windows.")
+endif()
+
 if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/windows/architecture.cmake")
   if(NOT OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
@@ -24,14 +29,19 @@ if(OS_WINDOWS)
   add_subdirectory(libobs-d3d11)
   add_subdirectory(libobs-winrt)
 endif()
-add_subdirectory(libobs-opengl)
+if(NOT ENABLE_SUCLONE)
+  add_subdirectory(libobs-opengl)
+endif()
 if(OS_MACOS)
   add_subdirectory(libobs-metal)
 endif()
 add_subdirectory(plugins)
 
-add_subdirectory(test/test-input)
-
-add_subdirectory(frontend)
+if(ENABLE_SUCLONE)
+  add_subdirectory(frontend/suclone)
+else()
+  add_subdirectory(test/test-input)
+  add_subdirectory(frontend)
+endif()
 
 message_configuration()

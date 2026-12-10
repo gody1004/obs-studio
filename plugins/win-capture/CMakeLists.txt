@@ -1,5 +1,15 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
+if(ENABLE_SUCLONE)
+  add_library(win-capture MODULE)
+  add_library(OBS::capture ALIAS win-capture)
+  configure_file(cmake/windows/obs-module.rc.in win-capture.rc)
+  target_sources(win-capture PRIVATE pinned-window-capture.c window-plugin.c win-capture.rc)
+  target_link_libraries(win-capture PRIVATE OBS::libobs)
+  set_target_properties_obs(win-capture PROPERTIES FOLDER plugins/win-capture PREFIX "")
+  return()
+endif()
+
 if(NOT TARGET OBS::obfuscate)
   add_subdirectory("${CMAKE_SOURCE_DIR}/libobs" "${CMAKE_BINARY_DIR}/libobs")
 endif()

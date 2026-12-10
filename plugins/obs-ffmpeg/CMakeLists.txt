@@ -1,5 +1,28 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
+if(ENABLE_SUCLONE)
+  find_package(FFmpeg 6.1 REQUIRED COMPONENTS avcodec avformat avutil)
+  add_library(obs-ffmpeg MODULE)
+  add_library(OBS::ffmpeg ALIAS obs-ffmpeg)
+  configure_file(cmake/windows/obs-module.rc.in obs-ffmpeg.rc)
+  target_sources(obs-ffmpeg PRIVATE recording-encoders.c obs-ffmpeg-audio-encoders.c obs-ffmpeg.rc)
+  target_link_libraries(obs-ffmpeg PRIVATE OBS::libobs FFmpeg::avcodec FFmpeg::avformat FFmpeg::avutil)
+
+  if(CMAKE_VS_PLATFORM_NAME STREQUAL x64)
+    if(NOT TARGET OBS::opts-parser)
+      add_subdirectory("${CMAKE_SOURCE_DIR}/shared/opts-parser" "${CMAKE_BINARY_DIR}/shared/opts-parser")
+    endif()
+    find_package(AMF 1.4.29 REQUIRED)
+    add_subdirectory(obs-amf-test)
+    add_dependencies(obs-ffmpeg obs-amf-test)
+    target_sources(obs-ffmpeg PRIVATE texture-amf.cpp)
+    target_link_libraries(obs-ffmpeg PRIVATE AMF::AMF OBS::opts-parser OBS::w32-pthreads)
+  endif()
+
+  set_target_properties_obs(obs-ffmpeg PROPERTIES FOLDER plugins/obs-ffmpeg PREFIX "")
+  return()
+endif()
+
 option(ENABLE_FFMPEG_LOGGING "Enables obs-ffmpeg logging" OFF)
 option(ENABLE_NEW_MPEGTS_OUTPUT "Use native SRT/RIST mpegts output" ON)
 

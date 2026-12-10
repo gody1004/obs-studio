@@ -165,6 +165,12 @@ class WASAPISource {
 	string executable;
 	HWND hwnd = NULL;
 	DWORD process_id = 0;
+#ifdef SUCLONE_RECORDING_ONLY
+	const HWND selectedWindow;
+	const DWORD selectedWindowPid;
+	const DWORD selectedWindowThread;
+	bool IsSelectedWindow() const;
+#endif
 	const SourceType sourceType;
 	std::atomic<bool> useDeviceTiming = false;
 	std::atomic<bool> isDefaultDevice = false;
@@ -294,6 +300,11 @@ public:
 
 WASAPISource::WASAPISource(obs_data_t *settings, obs_source_t *source_, SourceType type)
 	: source(source_),
+#ifdef SUCLONE_RECORDING_ONLY
+	  selectedWindow(reinterpret_cast<HWND>(static_cast<uintptr_t>(obs_data_get_int(settings, "hwnd")))),
+	  selectedWindowPid(static_cast<DWORD>(obs_data_get_int(settings, "pid"))),
+	  selectedWindowThread(static_cast<DWORD>(obs_data_get_int(settings, "thread_id"))),
+#endif
 	  sourceType(type),
 	  startCapture(this),
 	  sampleReady(this),
@@ -851,12 +862,30 @@ ComPtr<IAudioCaptureClient> WASAPISource::InitCapture(IAudioClient *client, HAND
 	return capture;
 }
 
+#ifdef SUCLONE_RECORDING_ONLY
+bool WASAPISource::IsSelectedWindow() const
+{
+	if (!selectedWindow || !selectedWindowPid || !selectedWindowThread)
+		return false;
+	DWORD pid = 0;
+	const DWORD threadId = GetWindowThreadProcessId(selectedWindow, &pid);
+	return threadId == selectedWindowThread && pid == selectedWindowPid &&
+	       GetAncestor(selectedWindow, GA_ROOT) == selectedWindow;
+}
+#endif
+
 void WASAPISource::Initialize()
 {
 	ComPtr<IMMDevice> device;
 	if (sourceType == SourceType::ProcessOutput) {
 		device_name = "[VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK]";
 
+#ifdef SUCLONE_RECORDING_ONLY
+		if (!IsSelectedWindow())
+			throw "The selected browser window is unavailable";
+		hwnd = selectedWindow;
+		process_id = selectedWindowPid;
+#else
 		hwnd = ms_find_window(INCLUDE_MINIMIZED, priority, window_class.c_str(), title.c_str(),
 				      executable.c_str());
 		if (!hwnd) {
@@ -870,6 +899,7 @@ void WASAPISource::Initialize()
 		}
 
 		process_id = dwProcessId;
+#endif
 	} else {
 		device = InitDevice(enumerator, isDefaultDevice, sourceType, device_id);
 
@@ -1002,7 +1032,11 @@ bool WASAPISource::ProcessCaptureData()
 	UINT captureSize = 0;
 
 	while (true) {
+#ifdef SUCLONE_RECORDING_ONLY
+		if ((sourceType == SourceType::ProcessOutput) && !IsSelectedWindow()) {
+#else
 		if ((sourceType == SourceType::ProcessOutput) && !IsWindow(hwnd)) {
+#endif
 			blog(LOG_WARNING, "[WASAPISource::ProcessCaptureData] window disappeared");
 			return false;
 		}

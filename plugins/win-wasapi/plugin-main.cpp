@@ -12,9 +12,11 @@ MODULE_EXPORT const char *obs_module_description(void)
 	return "Windows WASAPI audio input/output sources";
 }
 
+void RegisterWASAPIProcessOutput();
+
+#ifndef SUCLONE_RECORDING_ONLY
 void RegisterWASAPIInput();
 void RegisterWASAPIDeviceOutput();
-void RegisterWASAPIProcessOutput();
 
 WASAPINotify *notify = nullptr;
 
@@ -37,6 +39,7 @@ static void default_device_changed_callback(EDataFlow flow, ERole, LPCWSTR)
 
 	obs_queue_task(OBS_TASK_UI, task, nullptr, false);
 }
+#endif
 
 bool obs_module_load(void)
 {
@@ -50,27 +53,37 @@ bool obs_module_load(void)
 	minimum.revis = 0;
 	const bool process_filter_supported = win_version_compare(&ver, &minimum) >= 0;
 
+#ifndef SUCLONE_RECORDING_ONLY
 	RegisterWASAPIInput();
 	RegisterWASAPIDeviceOutput();
+#endif
 	if (process_filter_supported) {
 		RegisterWASAPIProcessOutput();
 	}
 
+#ifndef SUCLONE_RECORDING_ONLY
 	notify = new WASAPINotify();
 	notify->AddDefaultDeviceChangedCallback(obs_current_module(), default_device_changed_callback);
+#endif
 
 	return true;
 }
 
 void obs_module_unload(void)
 {
+#ifndef SUCLONE_RECORDING_ONLY
 	if (notify) {
 		delete notify;
 		notify = nullptr;
 	}
+#endif
 }
 
 WASAPINotify *GetNotify()
 {
+#ifdef SUCLONE_RECORDING_ONLY
+	return nullptr;
+#else
 	return notify;
+#endif
 }
