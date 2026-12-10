@@ -67,6 +67,8 @@ DWORD windowOwner(HWND hwnd)
 {
 	if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
 		return 0;
+	if (GetWindow(hwnd, GW_OWNER) || (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW))
+		return 0;
 	wchar_t windowClass[80];
 	if (!GetClassNameW(hwnd, windowClass, int(std::size(windowClass))) ||
 	    QString::fromWCharArray(windowClass) != QStringLiteral("Chrome_WidgetWin_1"))
