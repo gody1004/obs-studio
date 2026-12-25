@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QTimer>
+#include <QtEndian>
 
 #include <limits>
 
@@ -35,6 +36,8 @@ BrowserRecordingServer::BrowserRecordingServer(RecorderWindow &recorder) : windo
 			connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
 			connect(socket, &QLocalSocket::readyRead, this, [this, socket] { readRequest(socket); });
 			QTimer::singleShot(15000, socket, [socket] {
+				if (socket->property("watching").toBool())
+					return;
 				respond(socket, failure(QStringLiteral("수클론이 녹화 요청을 마치지 못했습니다.")));
 			});
 			readRequest(socket);
@@ -63,7 +66,7 @@ void BrowserRecordingServer::notifyExisting(bool showWindow)
 
 void BrowserRecordingServer::readRequest(QLocalSocket *socket)
 {
-	if (socket->bytesAvailable() > requestLimit) {
+	if (!socket->canReadLine() && socket->bytesAvailable() >= requestLimit) {
 		respond(socket, failure(QStringLiteral("녹화 요청이 너무 깁니다.")));
 		return;
 	}
@@ -72,6 +75,54 @@ void BrowserRecordingServer::readRequest(QLocalSocket *socket)
 	socket->disconnect(this);
 	const auto request = QJsonDocument::fromJson(socket->readLine()).object();
 	const QString action = request.value(QStringLiteral("action")).toString();
+	if (action == QStringLiteral("audio")) {
+		const auto id = request.value(QStringLiteral("session")).toString();
+		if (!window.acceptsAudio(id)) {
+			socket->abort();
+			return;
+		}
+		socket->setProperty("watching", true);
+		socket->setReadBufferSize(128 * 1024);
+		connect(&window, &RecorderWindow::playbackChanged, socket, [socket] { socket->abort(); });
+		// Little-endian byte count, sample rate, channel count, then interleaved signed PCM16.
+		auto drain = [this, socket, id] {
+			while (socket->bytesAvailable() >= 12) {
+				const auto header = socket->peek(12);
+				const auto size = qFromLittleEndian<quint32>(header.constData());
+				const auto rate = qFromLittleEndian<quint32>(header.constData() + 4);
+				const auto channels = qFromLittleEndian<quint32>(header.constData() + 8);
+				if (!window.acceptsAudio(id) || !size || size > 32768 || rate < 8000 || rate > 192000 ||
+				    (channels != 1 && channels != 2) || size % (channels * 2)) {
+					socket->abort();
+					return;
+				}
+				if (socket->bytesAvailable() < 12 + size)
+					return;
+				socket->skip(12);
+				window.submitAudio(id, socket->read(size), int(rate), int(channels));
+			}
+		};
+		connect(socket, &QLocalSocket::readyRead, socket, drain);
+		drain();
+		return;
+	}
+	if (action == QStringLiteral("watch")) {
+		socket->setProperty("watching", true);
+		auto publish = [this, socket] {
+			if (socket->state() == QLocalSocket::ConnectedState)
+				socket->write(QJsonDocument(window.playbackState()).toJson(QJsonDocument::Compact) + '\n');
+		};
+		connect(&window, &RecorderWindow::playbackChanged, socket, publish);
+		publish();
+		return;
+	}
+	if (action == QStringLiteral("playback")) {
+		const auto id = request.value(QStringLiteral("session")).toString();
+		const auto event = request.value(QStringLiteral("event")).toString();
+		const auto handle = request.value(QStringLiteral("hwnd")).toString().toULongLong();
+		respond(socket, {{QStringLiteral("ok"), window.handlePlayback(id, event, quintptr(handle))}});
+		return;
+	}
 	if (action == QStringLiteral("show")) {
 		window.showRecorder();
 		respond(socket, {{QStringLiteral("ok"), true}});

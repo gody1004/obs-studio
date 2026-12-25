@@ -1,5 +1,6 @@
 #include "HeadlessLinkCapture.hpp"
 #include "HeadlessLinkCaptureScript.hpp"
+#include "RecordingName.hpp"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -210,16 +211,11 @@ private:
 	bool fragmenting = false;
 };
 
-QString outputName(QString title, const QString &extension)
+QString outputName(const QString &extension)
 {
-	static const QRegularExpression unsafe(QStringLiteral("[\\x00-\\x1f<>:\"/\\\\|?*]"));
-	title = title.replace(unsafe, QStringLiteral(" ")).simplified().left(64);
-	while (!title.isEmpty() && (title.endsWith(u'.') || title.endsWith(u' ') || title.back().isHighSurrogate()))
-		title.chop(1);
 	const auto stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss_zzz"));
 	const auto unique = QUuid::createUuid().toString(QUuid::Id128).left(8);
-	const auto label = title.isEmpty() ? QStringLiteral("링크 녹화") : title;
-	return QStringLiteral("%1_%2_%3.%4").arg(stamp, unique, label, extension);
+	return QStringLiteral("링크 녹화_%1_%2.%3").arg(stamp, unique, extension);
 }
 
 QString playbackTime(double seconds)
@@ -514,7 +510,8 @@ struct HeadlessLinkCapture::State {
 				finish({}, owner->tr("저장할 영상의 형식을 확인하지 못했어요."));
 				return false;
 			}
-			outputPath = outputDirectory.filePath(outputName(item.value(QStringLiteral("title")).toString(), extension));
+			recordingTitle = RecordingName::cleanTitle(item.value(QStringLiteral("title")).toString());
+			outputPath = outputDirectory.filePath(outputName(extension));
 			output = std::make_unique<QSaveFile>(outputPath);
 			output->setDirectWriteFallback(false);
 			if (!output->open(QIODevice::WriteOnly)) {
@@ -568,7 +565,7 @@ struct HeadlessLinkCapture::State {
 			return;
 		}
 		output.reset();
-		finish(outputPath, {});
+		finish(RecordingName::finalize(outputPath, recordingTitle), {});
 	}
 
 	void tick()
@@ -681,6 +678,7 @@ struct HeadlessLinkCapture::State {
 	QUrl url;
 	QDir outputDirectory;
 	QString outputPath;
+	QString recordingTitle;
 	QString lastProgress;
 	QString finalPath;
 	QString finalError;

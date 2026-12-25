@@ -7,10 +7,10 @@ target_sources(
   suclone
   PRIVATE main.cpp BrowserRecordingServer.cpp BrowserRecordingServer.hpp HeadlessLinkCapture.cpp HeadlessLinkCapture.hpp
           LinkQueueWindow.cpp LinkQueueWindow.hpp RecorderWindow.cpp RecorderWindow.hpp RecordingEngine.cpp
-          RecordingEngine.hpp SuBrowser.cpp SuBrowser.hpp suclone.manifest
+          RecordingEngine.hpp RecordingName.hpp SaveChime.hpp SuBrowser.cpp SuBrowser.hpp suclone.manifest
 )
 # The prebuilt avformat DLL still imports these libraries in the recording-only bundle.
-target_link_libraries(suclone PRIVATE Qt::Widgets Qt::Network OBS::libobs Librist::Librist Libsrt::Libsrt user32 version)
+target_link_libraries(suclone PRIVATE Qt::Widgets Qt::Network OBS::libobs Librist::Librist Libsrt::Libsrt user32 version winmm)
 target_compile_options(suclone PRIVATE /utf-8)
 set_target_properties(suclone PROPERTIES AUTOMOC TRUE OUTPUT_NAME SuClone)
 

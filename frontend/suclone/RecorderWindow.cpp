@@ -1,4 +1,7 @@
 #include "RecorderWindow.hpp"
+#include "RecordingName.hpp"
+#include "SaveChime.hpp"
+#include <QUuid>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -43,6 +46,13 @@ QString formatSize(const QSize &size)
 QString titleToolTip(const QString &title)
 {
 	return title.isEmpty() ? QString() : QStringLiteral("<qt>%1</qt>").arg(title.toHtmlEscaped());
+}
+
+QString browserTitle(quintptr handle)
+{
+	wchar_t title[768]{};
+	GetWindowTextW(reinterpret_cast<HWND>(handle), title, int(std::size(title)));
+	return QString::fromWCharArray(title);
 }
 
 QString newRecordingPath(const QDir &directory)
@@ -166,8 +176,7 @@ RecorderWindow::RecorderWindow(const QString &configDirectory)
 	: settings(QDir(configDirectory).filePath(QStringLiteral("settings.ini")), QSettings::IniFormat)
 {
 	buildUi();
-	const QString defaultFolder = QDir(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation))
-					      .filePath(QStringLiteral("수클론"));
+	const QString defaultFolder = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
 	folder->setText(settings.value(QStringLiteral("folder"), defaultFolder).toString());
 	const int storedRate = frameRate->findData(settings.value(QStringLiteral("fps"), 30));
 	frameRate->setCurrentIndex(std::max(storedRate, 0));
@@ -431,7 +440,8 @@ QCheckBox { spacing: 7px; }
 	form->addLayout(windowPicker);
 	cursor = new QCheckBox(QStringLiteral("마우스 커서 포함"), setup);
 	form->addWidget(cursor);
-	browserAudio = new QCheckBox(QStringLiteral("수브라우저 소리 포함"), setup);
+	browserAudio = new QCheckBox(QStringLiteral("선택한 영상 소리만 녹음"), setup);
+	browserAudio->setToolTip(QStringLiteral("음소거 상태에서도 영상의 원래 소리를 녹음합니다. 다른 창이나 탭의 소리는 제외됩니다."));
 	form->addWidget(browserAudio);
 
 	form->addSpacing(6);
@@ -646,6 +656,7 @@ bool RecorderWindow::startRecording(QString *startError)
 	settings.setValue(QStringLiteral("browserAudio"), browserAudio->isChecked());
 
 	QString error;
+	recordingTitle = RecordingName::cleanTitle(browserTitle(engine.browserWindow()));
 	const QString path = newRecordingPath(QDir(outputFolder));
 	preview->setActive(false);
 	const bool started = engine.setBrowserAudio(browserAudio->isChecked(), &error) &&
@@ -656,11 +667,75 @@ bool RecorderWindow::startRecording(QString *startError)
 		return failStart(error.isEmpty() ? QStringLiteral("녹화를 시작할 수 없습니다.") : error);
 	}
 	state = State::Recording;
+	playbackId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+	playbackLinked = false;
+	audioReceived = false;
 	elapsed.start();
 	updateClock();
 	timer.start();
-	setStatus(QStringLiteral("녹화 중 · %1").arg(QFileInfo(path).fileName()));
+	setStatus(QStringLiteral("녹화 중 · %1").arg(recordingTitle.isEmpty() ? QFileInfo(path).fileName() : recordingTitle));
 	updateControls();
+	emit playbackChanged();
+	// The browser's fallback capture command temporarily replaces the tab title.
+	if (recordingTitle.isEmpty()) {
+		QTimer::singleShot(500, this, [this, id = playbackId] {
+			if (state == State::Recording && playbackId == id)
+				recordingTitle = RecordingName::cleanTitle(browserTitle(engine.browserWindow()));
+		});
+	}
+	QTimer::singleShot(6000, this, [this, id = playbackId] {
+		if (state == State::Recording && playbackId == id && !playbackLinked)
+			setStatus(QStringLiteral("녹화 중 · 영상 자동 연결 안 됨. 수브라우저에서 재생을 확인하세요."), true);
+		else if (acceptsAudio(id) && !audioReceived)
+			setStatus(QStringLiteral("녹화 중 · 선택한 영상에서 소리를 받지 못했습니다."), true);
+	});
+	return true;
+}
+
+QJsonObject RecorderWindow::playbackState() const
+{
+	QJsonObject result{{QStringLiteral("session"), playbackId}};
+	result.insert(QStringLiteral("audio"), acceptsAudio(playbackId));
+	if (!playbackId.isEmpty())
+		result.insert(QStringLiteral("title"), browserTitle(engine.browserWindow()));
+	return result;
+}
+
+bool RecorderWindow::acceptsAudio(const QString &id) const
+{
+	return state == State::Recording && !id.isEmpty() && id == playbackId && browserAudio->isChecked();
+}
+
+void RecorderWindow::submitAudio(const QString &id, const QByteArray &pcm, int rate, int channels)
+{
+	if (!acceptsAudio(id))
+		return;
+	engine.submitAudio(pcm, rate, channels);
+	if (!audioReceived) {
+		audioReceived = true;
+		if (playbackLinked)
+			setStatus(QStringLiteral("영상 소리 녹음 중 · 영상이 끝나면 자동 저장"));
+	}
+}
+
+bool RecorderWindow::handlePlayback(const QString &id, const QString &event, quintptr handle)
+{
+	if (state != State::Recording || id.isEmpty() || id != playbackId)
+		return false;
+	if (event == QStringLiteral("match"))
+		return handle && handle == engine.browserWindow() && isSuBrowserWindow(handle, capturePid);
+	if (event == QStringLiteral("ended")) {
+		stopRecording();
+	} else if (event == QStringLiteral("linked")) {
+		playbackLinked = true;
+		setStatus(audioReceived ? QStringLiteral("영상 소리 녹음 중 · 영상이 끝나면 자동 저장")
+					: QStringLiteral("녹화 중 · 영상이 끝나면 자동 저장"));
+	} else if (event == QStringLiteral("blocked")) {
+		playbackLinked = true;
+		setStatus(QStringLiteral("녹화 중 · 자동 재생이 차단됐습니다. 영상에서 재생을 눌러 주세요."), true);
+	} else {
+		return false;
+	}
 	return true;
 }
 
@@ -671,17 +746,26 @@ void RecorderWindow::stopRecording()
 	updateClock();
 	timer.stop();
 	state = State::Saving;
+	playbackId.clear();
+	emit playbackChanged();
 	setStatus(QStringLiteral("녹화 파일을 저장하고 있습니다."));
 	updateControls();
 	engine.stopRecording();
 }
 
-void RecorderWindow::recordingStopped(const QString &path, const QString &error)
+void RecorderWindow::recordingStopped(const QString &outputPath, const QString &error)
 {
+	if (!playbackId.isEmpty()) {
+		playbackId.clear();
+		emit playbackChanged();
+	}
 	timer.stop();
 	state = State::Idle;
 	engine.setBrowserAudio(false);
+	const QString path = error.isEmpty() ? RecordingName::finalize(outputPath, recordingTitle) : outputPath;
+	recordingTitle.clear();
 	if (error.isEmpty()) {
+		SaveChime::play();
 		QJsonObject result = browserSuccess(QStringLiteral("idle"));
 		result.insert(QStringLiteral("path"), path);
 		emit browserCommandFinished(result);
@@ -694,8 +778,9 @@ void RecorderWindow::recordingStopped(const QString &path, const QString &error)
 	}
 	closeAfterSaving = false;
 	restoreAfterBrowser();
-	setStatus(error.isEmpty() ? QStringLiteral("저장 완료 · %1").arg(QFileInfo(path).fileName()) : error,
-		  !error.isEmpty());
+	const bool missingAudio = browserAudio->isChecked() && !audioReceived;
+	const QString saved = missingAudio ? QStringLiteral("영상 소리 없이 저장됨 · %1") : QStringLiteral("저장 완료 · %1");
+	setStatus(error.isEmpty() ? saved.arg(QFileInfo(path).fileName()) : error, !error.isEmpty() || missingAudio);
 	updateControls();
 }
 

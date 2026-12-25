@@ -1,6 +1,7 @@
 #include "LinkQueueWindow.hpp"
 #include "HeadlessLinkCapture.hpp"
 #include "SuBrowser.hpp"
+#include "SaveChime.hpp"
 
 #include <QCloseEvent>
 #include <QDesktopServices>
@@ -75,8 +76,7 @@ QPushButton#start:hover { background: #ff8690; }
 	folder = new QLineEdit(this);
 	folder->setReadOnly(true);
 	folder->setAccessibleName(QStringLiteral("링크 녹화 저장 위치"));
-	const QString videos = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-	const QString defaultFolder = QDir(videos).filePath(QStringLiteral("수클론"));
+	const QString defaultFolder = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
 	folder->setText(settings.value(QStringLiteral("links/folder"),
 				       settings.value(QStringLiteral("folder"), defaultFolder)).toString());
 	auto *change = new QPushButton(QStringLiteral("변경"), this);
@@ -221,6 +221,7 @@ void LinkQueueWindow::startNext()
 			if (job->cancelled) {
 				job->row->setText(1, QStringLiteral("취소"));
 			} else if (error.isEmpty() && QFileInfo(path).isFile()) {
+				SaveChime::play();
 				job->row->setText(1, QStringLiteral("완료"));
 				job->row->setText(2, QFileInfo(path).fileName());
 				job->row->setToolTip(2, QDir::toNativeSeparators(path));

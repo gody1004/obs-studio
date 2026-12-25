@@ -22,6 +22,7 @@ public:
 	bool browserWindowAvailable() const;
 	bool browserWindowReady() const;
 	bool setBrowserAudio(bool enabled, QString *error = nullptr);
+	void submitAudio(const QByteArray &pcm, int rate, int channels);
 	bool startRecording(const QString &path, int fps, int maxHeight, QString *error = nullptr);
 	void stopRecording();
 	bool isRecording() const;

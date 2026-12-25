@@ -5,6 +5,7 @@
 #include "RecordingEngine.hpp"
 
 #include <obs.hpp>
+#include <util/platform.h>
 #include <graphics/vec2.h>
 
 #include <QCoreApplication>
@@ -23,7 +24,7 @@
 namespace {
 
 constexpr char windowSource[] = "suclone_window_capture";
-constexpr char browserAudioSource[] = "wasapi_process_output_capture";
+constexpr char browserAudioSource[] = "suclone_video_audio";
 constexpr char audioEncoder[] = "ffmpeg_aac";
 constexpr char recordingOutput[] = "mp4_output";
 constexpr int minimumCaptureSide = 64;
@@ -148,14 +149,24 @@ void clearAudio()
 	obs_set_output_source(browserAudioChannel, nullptr);
 }
 
-bool attachBrowserAudio(const WindowTarget &target)
+void registerVideoAudio()
+{
+	obs_source_info info{};
+	info.id = browserAudioSource;
+	info.type = OBS_SOURCE_TYPE_INPUT;
+	info.output_flags = OBS_SOURCE_AUDIO;
+	info.get_name = [](void *) { return "SuClone video audio"; };
+	info.create = [](obs_data_t *, obs_source_t *source) -> void * { return source; };
+	info.destroy = [](void *) {};
+	obs_register_source(&info);
+}
+
+bool attachBrowserAudio()
 {
 	if (!(obs_get_source_output_flags(browserAudioSource) & OBS_SOURCE_AUDIO))
 		return false;
 
-	OBSDataAutoRelease settings = obs_data_create();
-	writeTargetSettings(settings, target);
-	OBSSourceAutoRelease source = obs_source_create_private(browserAudioSource, "SuClone browser audio", settings);
+	OBSSourceAutoRelease source = obs_source_create_private(browserAudioSource, "SuClone video audio", nullptr);
 	if (!source)
 		return false;
 	obs_source_set_audio_mixers(source, 1);
@@ -177,6 +188,7 @@ struct RecordingEngine::State {
 	bool started = false;
 	bool ready = false;
 	bool browserAudio = true;
+	uint64_t nextAudioTime = 0;
 	bool stopping = false;
 };
 
@@ -234,7 +246,8 @@ bool RecordingEngine::initialize(const QString &configDirectory, QString *error)
 	if (videoCode != OBS_VIDEO_SUCCESS)
 		return fail(error, tr("Direct3D 화면 캡처 초기화에 실패했습니다. 코드 %1").arg(videoCode));
 
-	for (const auto &name : {QStringLiteral("win-capture"), QStringLiteral("win-wasapi"),
+	registerVideoAudio();
+	for (const auto &name : {QStringLiteral("win-capture"),
 				 QStringLiteral("obs-x264"), QStringLiteral("obs-ffmpeg"), QStringLiteral("obs-outputs")}) {
 		if (!loadModule(runtimeDir, name))
 			return fail(error, tr("녹화 모듈 %1을 불러올 수 없습니다.").arg(name));
@@ -334,6 +347,30 @@ bool RecordingEngine::setBrowserAudio(bool enabled, QString *error)
 	return true;
 }
 
+void RecordingEngine::submitAudio(const QByteArray &pcm, int rate, int channels)
+{
+	if (!state->browserAudio || !state->output || state->stopping)
+		return;
+	OBSSourceAutoRelease source = obs_get_output_source(browserAudioChannel);
+	if (!source)
+		return;
+	obs_source_audio audio{};
+	audio.samples_per_sec = uint32_t(rate);
+	audio.speakers = channels == 1 ? SPEAKERS_MONO : SPEAKERS_STEREO;
+	audio.format = AUDIO_FORMAT_16BIT;
+	audio.data[0] = reinterpret_cast<const uint8_t *>(pcm.constData());
+	audio.frames = uint32_t(pcm.size() / (channels * 2));
+	// Preserve sample spacing across IPC jitter, resync after stalls and pauses.
+	const uint64_t duration = uint64_t(audio.frames) * 1000000000ULL / audio.samples_per_sec;
+	const uint64_t start = os_gettime_ns() - duration;
+	auto &next = state->nextAudioTime;
+	if (!next || start > next + 100000000ULL || next > start + 100000000ULL)
+		next = start;
+	audio.timestamp = next;
+	next += duration;
+	obs_source_output_audio(source, &audio);
+}
+
 bool RecordingEngine::startRecording(const QString &path, int fps, int maxHeight, QString *error)
 {
 	if (!state->ready || !state->window)
@@ -361,9 +398,10 @@ bool RecordingEngine::startRecording(const QString &path, int fps, int maxHeight
 		state->maxHeight = maxHeight;
 	}
 
-	if (state->browserAudio && !attachBrowserAudio(state->windowTarget)) {
+	state->nextAudioTime = 0;
+	if (state->browserAudio && !attachBrowserAudio()) {
 		clearAudio();
-		return fail(error, tr("현재 Windows에서 브라우저 소리를 캡처할 수 없습니다."));
+		return fail(error, tr("영상 소리 녹음을 초기화할 수 없습니다."));
 	}
 
 	// The Hybrid MP4 output requires an AAC track even when browser sound is off.

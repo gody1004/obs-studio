@@ -29,8 +29,13 @@ public:
 	void showRecorder();
 	QJsonObject toggleBrowserRecording(quintptr handle, quint32 pid);
 	QString browserRecordingState(quintptr handle) const;
+	QJsonObject playbackState() const;
+	bool acceptsAudio(const QString &id) const;
+	void submitAudio(const QString &id, const QByteArray &pcm, int rate, int channels);
+	bool handlePlayback(const QString &id, const QString &event, quintptr handle = 0);
 
 signals:
+	void playbackChanged();
 	void browserCommandFinished(const QJsonObject &response);
 	void linkRecorderRequested();
 
@@ -69,6 +74,10 @@ private:
 	QTimer browserTimer;
 	QTimer windowListTimer;
 	State state = State::Idle;
+	QString playbackId;
+	QString recordingTitle;
+	bool playbackLinked = false;
+	bool audioReceived = false;
 	quint32 capturePid = 0;
 	bool captureCursor = false;
 	bool closeAfterSaving = false;
